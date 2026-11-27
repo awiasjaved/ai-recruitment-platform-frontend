@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { getNotifications, markAllAsRead } from '../../utils/api';
 import { useEffect } from 'react';
@@ -7,10 +7,12 @@ import { useEffect } from 'react';
 const Navbar = () => {
     const { user, logout } = useAuth();
     const navigate = useNavigate();
+    const location = useLocation();
     const [notifications, setNotifications] = useState([]);
     const [unreadCount, setUnreadCount] = useState(0);
     const [showNotif, setShowNotif] = useState(false);
     const [showMenu, setShowMenu] = useState(false);
+    const [showMobileLinks, setShowMobileLinks] = useState(false);
 
     useEffect(() => {
         loadNotifications();
@@ -48,10 +50,26 @@ const Navbar = () => {
         return '/';
     };
 
+    const navLinks = user?.role === 'job_seeker'
+        ? [
+            { to: '/seeker/dashboard', label: 'Dashboard' },
+            { to: '/seeker/profile', label: 'Profile' },
+            { to: '/seeker/assessment', label: 'Assessment' },
+            { to: '/seeker/interview', label: 'Interview' }
+        ]
+        : user?.role === 'job_provider'
+            ? [
+                { to: '/provider/dashboard', label: 'Dashboard' },
+                { to: '/provider/post-job', label: 'Post Job' }
+            ]
+            : user?.role === 'admin'
+                ? [{ to: '/admin/dashboard', label: 'Dashboard' }]
+                : [];
+
     return (
-        <nav className="bg-blue-700 text-white shadow-lg">
+        <nav className="app-navbar bg-blue-700 text-white shadow-lg">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                <div className="flex items-center justify-between h-16">
+                <div className="flex items-center justify-between min-h-16 h-16">
 
                     {/* Logo */}
                     <Link to={getDashboardLink()} className="flex items-center gap-2">
@@ -62,28 +80,34 @@ const Navbar = () => {
                     </Link>
 
                     {/* Nav Links */}
-                    <div className="hidden md:flex items-center gap-6">
-                        {user?.role === 'job_seeker' && (
-                            <>
-                                <Link to="/seeker/dashboard" className="hover:text-blue-200 transition">Dashboard</Link>
-                                <Link to="/seeker/profile" className="hover:text-blue-200 transition">Profile</Link>
-                                <Link to="/seeker/assessment" className="hover:text-blue-200 transition">Assessment</Link>
-                                <Link to="/seeker/interview" className="hover:text-blue-200 transition">Interview</Link>
-                            </>
-                        )}
-                        {user?.role === 'job_provider' && (
-                            <>
-                                <Link to="/provider/dashboard" className="hover:text-blue-200 transition">Dashboard</Link>
-                                <Link to="/provider/post-job" className="hover:text-blue-200 transition">Post Job</Link>
-                            </>
-                        )}
-                        {user?.role === 'admin' && (
-                            <Link to="/admin/dashboard" className="hover:text-blue-200 transition">Dashboard</Link>
-                        )}
+                    <div className="hidden md:flex items-center gap-2">
+                        {navLinks.map(link => (
+                            <Link
+                                key={link.to}
+                                to={link.to}
+                                aria-current={location.pathname === link.to ? 'page' : undefined}
+                                className={`navbar-link ${location.pathname === link.to ? 'is-active' : ''}`}
+                            >
+                                {link.label}
+                            </Link>
+                        ))}
                     </div>
 
                     {/* Right Side */}
                     <div className="flex items-center gap-4">
+                        <button
+                            type="button"
+                            onClick={() => setShowMobileLinks(!showMobileLinks)}
+                            aria-label={showMobileLinks ? 'Close navigation menu' : 'Open navigation menu'}
+                            aria-expanded={showMobileLinks}
+                            className="mobile-nav-toggle p-2 rounded-lg hover:bg-white hover:bg-opacity-10 transition"
+                        >
+                            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                {showMobileLinks
+                                    ? <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                                    : <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />}
+                            </svg>
+                        </button>
 
                         {/* Notifications */}
                         <div className="relative">
@@ -159,6 +183,20 @@ const Navbar = () => {
                         </div>
                     </div>
                 </div>
+                {showMobileLinks && (
+                    <div className="mobile-nav-links">
+                        {navLinks.map(link => (
+                            <Link
+                                key={link.to}
+                                to={link.to}
+                                aria-current={location.pathname === link.to ? 'page' : undefined}
+                                onClick={() => setShowMobileLinks(false)}
+                            >
+                                {link.label}
+                            </Link>
+                        ))}
+                    </div>
+                )}
             </div>
         </nav>
     );

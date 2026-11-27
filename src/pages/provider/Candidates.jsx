@@ -147,7 +147,7 @@ const Candidates = () => {
 
                                     <div className="p-6 space-y-5">
                                         {/* Basic Info */}
-                                        <div className="grid grid-cols-2 gap-4">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                             <div className="bg-gray-50 rounded-xl p-4">
                                                 <p className="text-gray-500 text-xs mb-1">Education</p>
                                                 <p className="font-medium text-gray-800 text-sm">{selectedCandidate.education || 'N/A'}</p>
