@@ -10,41 +10,55 @@ const Login = () => {
     const { login } = useAuth();
     const [formData, setFormData] = useState({ email: '', password: '' });
     const [loading, setLoading] = useState(false);
+    const [errorMessage, setErrorMessage] = useState('');
 
     const handleChange = (e) => {
         setFormData({ ...formData, [e.target.name]: e.target.value });
+        setErrorMessage('');
     };
 
     const handleSubmit = async (e) => {
-    e.preventDefault();
-    setLoading(true);
-    try {
-        const res = await loginUser(formData);
-        // const { token, user } = res.data;
-        // console.log("Login Response:", res.data);
-        // login(token, user);
+        e.preventDefault();
+        setErrorMessage('');
 
-       const { token } = res.data;
+        if (!formData.email.trim() || !formData.password) {
+            if (!formData.email.trim() && !formData.password) {
+                setErrorMessage('Email and password are required.');
+            } else if (!formData.email.trim()) {
+                setErrorMessage('Email is required.');
+            } else {
+                setErrorMessage('Password is required.');
+            }
+            return;
+        }
 
-const decoded = jwtDecode(token);
-console.log(decoded); // { id: 5, role: 'job_seeker', ... }
+        setLoading(true);
+        try {
+            const res = await loginUser(formData);
+            const { token } = res.data;
+            const decoded = jwtDecode(token);
 
-login(token, decoded);
+            login(token, decoded);
+            toast.success('Login Successfully!');
 
-        toast.success('Login Successfully!');
+            setTimeout(() => {
+                if (decoded.role === 'job_seeker') navigate('/seeker/dashboard');
+                else if (decoded.role === 'job_provider') navigate('/provider/dashboard');
+                else if (decoded.role === 'admin') navigate('/admin/dashboard');
+            }, 500);
+        } catch (error) {
+            if (error.response?.status === 401) {
+                setErrorMessage('Invalid email or password. Please try again.');
+            } else if (error.request && !error.response) {
+                setErrorMessage('Unable to connect. Please check your internet connection and try again.');
+            } else {
+                setErrorMessage('Something went wrong on our end. Please try again later.');
+            }
+        } finally {
+            setLoading(false);
+        }
+    };
 
-        setTimeout(() => {
-            if (decoded.role === 'job_seeker') navigate('/seeker/dashboard');
-            else if (decoded.role === 'job_provider') navigate('/provider/dashboard');
-            else if (decoded.role === 'admin') navigate('/admin/dashboard');
-        }, 500);
-
-    } catch (error) {
-        toast.error(error.response?.data?.message || 'Login failed');
-    } finally {
-        setLoading(false);
-    }
-};
     return (
         <div className="min-h-screen bg-gradient-to-br from-blue-50 to-blue-100 flex items-center justify-center p-4">
             <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-8">
@@ -67,7 +81,6 @@ login(token, decoded);
                             name="email"
                             value={formData.email}
                             onChange={handleChange}
-                            required
                             placeholder="apni@email.com"
                             className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
                         />
@@ -80,10 +93,14 @@ login(token, decoded);
                             name="password"
                             value={formData.password}
                             onChange={handleChange}
-                            required
                             placeholder="••••••••"
                             className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
                         />
+                        {errorMessage && (
+                            <p role="alert" className="text-red-600 text-sm mt-2">
+                                {errorMessage}
+                            </p>
+                        )}
                     </div>
 
                     <button
