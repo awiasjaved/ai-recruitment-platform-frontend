@@ -12,6 +12,7 @@ const Assessment = () => {
     const [answers, setAnswers] = useState([]);
     const [currentQ, setCurrentQ] = useState(0);
     const [result, setResult] = useState(null);
+    const [evaluationStatus, setEvaluationStatus] = useState(null);
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);
     const [timeLeft, setTimeLeft] = useState(1800);
@@ -106,17 +107,6 @@ const Assessment = () => {
             }, 200);
         }
     }, [step]);
-
-    // Timer
-    useEffect(() => {
-        if (step !== 'test') return;
-        if (timeLeft <= 0) {
-            handleSubmit();
-            return;
-        }
-        const timer = setInterval(() => setTimeLeft(t => t - 1), 1000);
-        return () => clearInterval(timer);
-    }, [step, timeLeft]);
 
     // ============================================
     // DATA LOAD
@@ -224,36 +214,37 @@ const Assessment = () => {
         stopWebcam();
         try {
             const res = await submitAssessment(currentAssessment.assessment_id, { answers });
-            setResult(res.data.result);
+            setResult(res.data.result ?? null);
+            setEvaluationStatus(null);
             setStep('result');
             clearAssessmentState();
-            setMyAssessments(prev => {
-                const existingIndex = prev.findIndex(a => a.id === currentAssessment.assessment_id);
-                if (existingIndex >= 0) {
-                    const updated = [...prev];
-                    updated[existingIndex] = {
-                        ...updated[existingIndex],
-                        status: 'completed',
-                        score: res.data.result.score
-                    };
-                    return updated;
-                } else {
-                    return [...prev, {
-                        id: currentAssessment.assessment_id,
-                        skill_domain: selectedSkill,
-                        status: 'completed',
-                        score: res.data.result.score,
-                        taken_at: new Date().toISOString()
-                    }];
-                }
-            });
-            setTimeout(() => loadData(), 3000);
+            try {
+                const assessmentRes = await getMyAssessments();
+                setMyAssessments(assessmentRes.data.assessments);
+                const submittedAssessment = assessmentRes.data.assessments.find(
+                    assessment => assessment.id === currentAssessment.assessment_id
+                );
+                setEvaluationStatus(submittedAssessment?.status || null);
+            } catch (error) {
+                toast.error('Assessment submitted, but history could not be refreshed');
+            }
         } catch (error) {
             toast.error('Failed to submit assessment');
         } finally {
             setSubmitting(false);
         }
-    }, [currentAssessment, answers, selectedSkill]);
+    }, [currentAssessment, answers]);
+
+    // Timer
+    useEffect(() => {
+        if (step !== 'test') return;
+        if (timeLeft <= 0) {
+            handleSubmit();
+            return;
+        }
+        const timer = setInterval(() => setTimeLeft(t => t - 1), 1000);
+        return () => clearInterval(timer);
+    }, [step, timeLeft, handleSubmit]);
 
     // ============================================
     // HELPERS
@@ -277,6 +268,25 @@ const Assessment = () => {
         if (score >= 40) return 'bg-yellow-50 border-yellow-200';
         return 'bg-red-50 border-red-200';
     };
+
+    const formatStatus = (status) => status
+        ? status.replace(/[_-]/g, ' ').replace(/\b\w/g, character => character.toUpperCase())
+        : 'Evaluation pending';
+
+    const getNumericValue = (value) => (
+        value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
+            ? Number(value)
+            : null
+    );
+
+    const obtainedMarks = getNumericValue(result?.obtained_marks);
+    const totalMarks = getNumericValue(result?.total_marks);
+    const returnedScore = getNumericValue(result?.score);
+    const resultPercentage = returnedScore !== null
+        ? returnedScore
+        : obtainedMarks !== null && totalMarks > 0
+            ? (obtainedMarks / totalMarks) * 100
+            : null;
 
     const progress = currentAssessment
         ? Math.round(((currentQ + 1) / currentAssessment.questions.length) * 100)
@@ -318,11 +328,11 @@ const Assessment = () => {
                         </div>
 
                         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
-                            <h2 className="text-lg font-bold text-gray-800 mb-4">Previous Tests</h2>
-                            {myAssessments.filter(a => a.status === 'completed').length === 0 ? (
+                            <h2 className="text-lg font-bold text-gray-800 mb-4">Assessment History</h2>
+                            {myAssessments.length === 0 ? (
                                 <div className="text-center py-8">
                                     <div className="text-5xl mb-3">📝</div>
-                                    <p className="text-gray-400">No completed tests yet.</p>
+                                    <p className="text-gray-400">No assessments yet.</p>
                                     <button
                                         onClick={() => setStep('select')}
                                         className="mt-3 text-green-600 font-semibold hover:underline"
@@ -332,38 +342,55 @@ const Assessment = () => {
                                 </div>
                             ) : (
                                 <div className="space-y-3">
-                                    {myAssessments.filter(a => a.status === 'completed').map(a => (
-                                        <div key={a.id} className={`p-4 rounded-xl border ${getScoreBg(a.score)}`}>
-                                            <div className="flex items-center justify-between">
-                                                <div>
-                                                    <h3 className="font-semibold text-gray-800 capitalize">{a.skill_domain}</h3>
-                                                    <p className="text-gray-500 text-sm">
-                                                        {new Date(a.taken_at).toLocaleDateString('en-US')}
-                                                    </p>
-                                                </div>
-                                                <div className="text-right">
-                                                    <div className={`text-2xl font-bold ${getScoreColor(a.score)}`}>
-                                                        {a.score}%
+                                    {myAssessments.map(a => {
+                                        const score = getNumericValue(a.score);
+                                        const hasScore = a.status === 'completed' && score !== null;
+
+                                        return (
+                                            <div key={a.id} className={`p-4 rounded-xl border ${
+                                                hasScore ? getScoreBg(score) : 'bg-gray-50 border-gray-200'
+                                            }`}>
+                                                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                                                    <div>
+                                                        <h3 className="font-semibold text-gray-800 capitalize">{a.skill_domain}</h3>
+                                                        <p className="text-gray-500 text-sm">
+                                                            {a.taken_at ? new Date(a.taken_at).toLocaleDateString('en-US') : ''}
+                                                        </p>
                                                     </div>
-                                                    <div className="text-xs text-gray-500">
-                                                        {a.score >= 80 ? '🌟 Excellent' :
-                                                         a.score >= 60 ? '👍 Good' :
-                                                         a.score >= 40 ? '📚 Average' : '💪 Keep Going'}
+                                                    <div className="text-right">
+                                                        {hasScore ? (
+                                                            <>
+                                                                <div className={`text-2xl font-bold ${getScoreColor(score)}`}>
+                                                                    {score}%
+                                                                </div>
+                                                                <div className="text-xs text-gray-500">
+                                                                    {score >= 80 ? '🌟 Excellent' :
+                                                                     score >= 60 ? '👍 Good' :
+                                                                     score >= 40 ? '📚 Average' : '💪 Keep Going'}
+                                                                </div>
+                                                            </>
+                                                        ) : (
+                                                            <span className="inline-flex rounded-full bg-white px-3 py-1 text-sm font-medium text-gray-600">
+                                                                {formatStatus(a.status)}
+                                                            </span>
+                                                        )}
                                                     </div>
                                                 </div>
+                                                {hasScore && (
+                                                    <div className="mt-2 bg-white bg-opacity-60 rounded-lg h-2">
+                                                        <div
+                                                            className={`h-2 rounded-lg ${
+                                                                score >= 80 ? 'bg-green-500' :
+                                                                score >= 60 ? 'bg-blue-500' :
+                                                                score >= 40 ? 'bg-yellow-500' : 'bg-red-500'
+                                                            }`}
+                                                            style={{ width: `${Math.min(Math.max(score, 0), 100)}%` }}
+                                                        />
+                                                    </div>
+                                                )}
                                             </div>
-                                            <div className="mt-2 bg-white bg-opacity-60 rounded-lg h-2">
-                                                <div
-                                                    className={`h-2 rounded-lg ${
-                                                        a.score >= 80 ? 'bg-green-500' :
-                                                        a.score >= 60 ? 'bg-blue-500' :
-                                                        a.score >= 40 ? 'bg-yellow-500' : 'bg-red-500'
-                                                    }`}
-                                                    style={{ width: `${a.score}%` }}
-                                                />
-                                            </div>
-                                        </div>
-                                    ))}
+                                        );
+                                    })}
                                 </div>
                             )}
                         </div>
@@ -643,41 +670,67 @@ const Assessment = () => {
                 )}
 
                 {/* ===== STEP 4: RESULT ===== */}
-                {step === 'result' && result && (
+                {step === 'result' && (
                     <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-8 text-center">
                         <div className="text-6xl mb-4">
-                            {result.score >= 80 ? '🌟' :
-                             result.score >= 60 ? '👍' :
-                             result.score >= 40 ? '📚' : '💪'}
+                            {resultPercentage === null ? '📋' :
+                             resultPercentage >= 80 ? '🌟' :
+                             resultPercentage >= 60 ? '👍' :
+                             resultPercentage >= 40 ? '📚' : '💪'}
                         </div>
-                        <h2 className="text-2xl font-bold text-gray-800 mb-2">Test Completed!</h2>
-                        <p className="text-gray-500 mb-6">{result.result_message}</p>
+                        <h2 className="text-2xl font-bold text-gray-800 mb-2">
+                            {resultPercentage === null ? 'Assessment submitted' : 'Assessment evaluated'}
+                        </h2>
+                        {result?.result_message && (
+                            <p className="text-gray-500 mb-6">{result.result_message}</p>
+                        )}
 
-                        <div className={`text-6xl font-bold mb-2 ${getScoreColor(result.score)}`}>
-                            {result.score}%
-                        </div>
-
-                        <div className="w-full bg-gray-100 rounded-full h-4 mb-6 max-w-xs mx-auto">
-                            <div
-                                className={`h-4 rounded-full transition-all ${
-                                    result.score >= 80 ? 'bg-green-500' :
-                                    result.score >= 60 ? 'bg-blue-500' :
-                                    result.score >= 40 ? 'bg-yellow-500' : 'bg-red-500'
-                                }`}
-                                style={{ width: `${result.score}%` }}
-                            />
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-4 max-w-xs mx-auto mb-6">
-                            <div className="bg-gray-50 rounded-xl p-3">
-                                <div className="font-bold text-gray-800">{result.obtained_marks}</div>
-                                <div className="text-gray-500 text-xs">Marks Obtained</div>
+                        {resultPercentage === null ? (
+                            <div className="bg-green-50 border border-green-200 rounded-xl p-5 mb-6 text-green-800">
+                                <p className="font-semibold">
+                                    {evaluationStatus && evaluationStatus !== 'completed'
+                                        ? formatStatus(evaluationStatus)
+                                        : 'Evaluation pending'}
+                                </p>
+                                <p className="text-sm mt-1">
+                                    Your answers have been submitted. Results will appear when evaluation is complete.
+                                </p>
                             </div>
-                            <div className="bg-gray-50 rounded-xl p-3">
-                                <div className="font-bold text-gray-800">{result.total_marks}</div>
-                                <div className="text-gray-500 text-xs">Total Marks</div>
+                        ) : (
+                            <>
+                                <div className={`text-5xl sm:text-6xl font-bold mb-2 ${getScoreColor(resultPercentage)}`}>
+                                    {Number(resultPercentage.toFixed(1))}%
+                                </div>
+                                <div className="w-full bg-gray-100 rounded-full h-4 mb-6 max-w-xs mx-auto">
+                                    <div
+                                        className={`h-4 rounded-full transition-all ${
+                                            resultPercentage >= 80 ? 'bg-green-500' :
+                                            resultPercentage >= 60 ? 'bg-blue-500' :
+                                            resultPercentage >= 40 ? 'bg-yellow-500' : 'bg-red-500'
+                                        }`}
+                                        style={{ width: `${Math.min(Math.max(resultPercentage, 0), 100)}%` }}
+                                    />
+                                </div>
+                            </>
+                        )}
+
+                        {(result?.obtained_marks !== null && result?.obtained_marks !== undefined) ||
+                        (result?.total_marks !== null && result?.total_marks !== undefined) ? (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-md mx-auto mb-6">
+                                {result?.obtained_marks !== null && result?.obtained_marks !== undefined && (
+                                    <div className="bg-gray-50 rounded-xl p-4">
+                                        <div className="text-2xl font-bold text-gray-800">{result.obtained_marks}</div>
+                                        <div className="text-gray-500 text-sm">Marks Obtained</div>
+                                    </div>
+                                )}
+                                {result?.total_marks !== null && result?.total_marks !== undefined && (
+                                    <div className="bg-gray-50 rounded-xl p-4">
+                                        <div className="text-2xl font-bold text-gray-800">{result.total_marks}</div>
+                                        <div className="text-gray-500 text-sm">Total Marks</div>
+                                    </div>
+                                )}
                             </div>
-                        </div>
+                        ) : null}
 
                         {behaviorFlags.length > 0 && (
                             <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-4 mb-6 max-w-xs mx-auto text-left">

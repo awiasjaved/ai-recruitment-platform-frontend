@@ -13,6 +13,27 @@ import {
 
 const INTERVIEW_STORAGE_KEY = 'pendingInterviewSession';
 
+const getNumericValue = (value) => (
+    value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
+        ? Number(value)
+        : null
+);
+
+const formatEvaluationStatus = (interview) => {
+    if (interview.evaluation_status === 'evaluating') return 'Evaluation in progress';
+    if (interview.evaluation_status === 'failed') return 'Evaluation failed';
+    if (interview.review_status === 'manual_review_required') return 'Manual review required';
+    if (interview.review_status === 'auto_graded') return 'Auto-graded';
+    if (
+        interview.status === 'pending' ||
+        interview.review_status === 'pending' ||
+        interview.evaluation_status === 'not_started'
+    ) {
+        return 'Evaluation pending';
+    }
+    return 'Results pending';
+};
+
 const Interview = () => {
     const location = useLocation();
     const [step, setStep] = useState('list'); // list, setup, interview, complete
@@ -23,6 +44,9 @@ const Interview = () => {
     const [savedAnswers, setSavedAnswers] = useState([]);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
+    const [evaluationResult, setEvaluationResult] = useState(null);
+    const [evaluationLoading, setEvaluationLoading] = useState(false);
+    const [evaluationLoadError, setEvaluationLoadError] = useState(false);
     const [webcamOn, setWebcamOn] = useState(false);
     const [behaviorFlags, setBehaviorFlags] = useState([]);
     const [skillDomain, setSkillDomain] = useState('');
@@ -170,8 +194,10 @@ const Interview = () => {
         const detailedInterview = res.data?.interview || res.data || {};
         const responses = Array.isArray(res.data?.responses)
             ? res.data.responses
-            : Array.isArray(detailedInterview?.responses)
-                ? detailedInterview.responses
+            : Array.isArray(detailedInterview?.responses?.answers)
+                ? detailedInterview.responses.answers
+                : Array.isArray(detailedInterview?.responses)
+                    ? detailedInterview.responses
                 : fallbackResponses;
 
         return {
@@ -179,7 +205,11 @@ const Interview = () => {
                 ...interview,
                 ...detailedInterview,
                 interview_id: detailedInterview?.interview_id || fallbackInterviewId,
-                questions: normalizeInterviewQuestions(detailedInterview?.questions || interview?.questions)
+                questions: normalizeInterviewQuestions(
+                    detailedInterview?.questions ||
+                    detailedInterview?.responses?.questions ||
+                    interview?.questions
+                )
             },
             responses
         };
@@ -563,13 +593,28 @@ const Interview = () => {
             await completeInterview(currentInterview.interview_id, completionPayload);
             clearSavedInterview();
             setStep('complete');
-            loadInterviews();
             toast.success('Interview completed!');
+            await refreshEvaluation(currentInterview.interview_id);
+            await loadInterviews();
         } catch (error) {
             toast.error(error.response?.data?.message || 'Interview not completedi');
         } finally {
             stopWebcam();
             setSaving(false);
+        }
+    };
+
+    const refreshEvaluation = async (interviewId) => {
+        setEvaluationLoading(true);
+        setEvaluationLoadError(false);
+        try {
+            const res = await viewInterview(interviewId);
+            setEvaluationResult(res.data.interview);
+        } catch (error) {
+            setEvaluationLoadError(true);
+            toast.error('Interview completed, but evaluation results could not be loaded');
+        } finally {
+            setEvaluationLoading(false);
         }
     };
 
@@ -664,6 +709,28 @@ const Interview = () => {
                                                 }`}>
                                                     {i.status === 'completed' ? '✅ Complete' : '⏳ Pending'}
                                                 </span>
+                                            </div>
+
+                                            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+                                                <span className={`font-medium ${
+                                                    i.review_status === 'manual_review_required'
+                                                        ? 'text-amber-700'
+                                                        : 'text-gray-600'
+                                                }`}>
+                                                    {formatEvaluationStatus(i)}
+                                                </span>
+                                                {i.review_status === 'auto_graded' && getNumericValue(i.score) !== null && (
+                                                    <span className="font-bold text-green-700">
+                                                        {getNumericValue(i.score)}%
+                                                    </span>
+                                                )}
+                                                {getNumericValue(i.obtained_marks) !== null && (
+                                                    <span className="text-gray-600">
+                                                        {i.review_status === 'manual_review_required' ? 'Marks so far: ' : 'Marks: '}
+                                                        {i.obtained_marks}
+                                                        {getNumericValue(i.max_marks) !== null && ` / ${i.max_marks}`}
+                                                    </span>
+                                                )}
                                             </div>
 
                                             {i.status !== 'completed' && (
@@ -905,15 +972,129 @@ const Interview = () => {
 
                 {/* ===== COMPLETE ===== */}
                 {step === 'complete' && (
-                    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-8 text-center">
-                        <div className="text-6xl mb-4">🎉</div>
+                    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 sm:p-8 text-center">
+                        <div className="text-6xl mb-4">
+                            {evaluationLoading ? '⏳' :
+                             evaluationResult?.review_status === 'manual_review_required' ? '📝' : '🎉'}
+                        </div>
                         <h2 className="text-2xl font-bold text-gray-800 mb-2">Interview Complete!</h2>
-                        <p className="text-gray-500 mb-2">
-                            Congratulations! Your interview has been completed.
+                        <p className="text-gray-500 mb-5">
+                            {evaluationLoading
+                                ? 'Loading your evaluation...'
+                                : evaluationResult
+                                    ? formatEvaluationStatus(evaluationResult)
+                                    : 'Your interview was submitted. Evaluation status is not available yet.'}
                         </p>
-                        <p className="text-gray-400 text-sm mb-8">
-                            HR will review your interview and notify you soon.
-                        </p>
+
+                        {evaluationResult && (
+                            <div className="max-w-2xl mx-auto mb-8 text-left">
+                                {evaluationResult.review_status === 'manual_review_required' && (
+                                    <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-4 text-amber-800">
+                                        <p className="font-semibold">Manual review required</p>
+                                        <p className="text-sm mt-1">
+                                            Some answers need review before a final score is available.
+                                        </p>
+                                    </div>
+                                )}
+
+                                {evaluationResult.evaluation_status === 'failed' && (
+                                    <div className="bg-red-50 border border-red-200 rounded-xl p-4 mb-4 text-red-700">
+                                        Evaluation failed. Please try again later.
+                                    </div>
+                                )}
+
+                                {evaluationResult.evaluation_status === 'evaluating' && (
+                                    <div className="bg-green-50 border border-green-200 rounded-xl p-4 mb-4 text-green-800">
+                                        Evaluation is in progress. Refresh the result to check for updates.
+                                    </div>
+                                )}
+
+                                {evaluationResult.review_status === 'auto_graded' &&
+                                    getNumericValue(evaluationResult.score) !== null && (
+                                        <div className="rounded-2xl border border-green-200 bg-green-50 p-5 mb-4 text-center">
+                                            <p className="text-sm font-medium text-green-800">Interview score</p>
+                                            <p className="text-4xl font-bold text-green-700 mt-1">
+                                                {getNumericValue(evaluationResult.score)}%
+                                            </p>
+                                        </div>
+                                    )}
+
+                                {(getNumericValue(evaluationResult.obtained_marks) !== null ||
+                                    getNumericValue(evaluationResult.max_marks) !== null) && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-5">
+                                        {getNumericValue(evaluationResult.obtained_marks) !== null && (
+                                            <div className="bg-gray-50 rounded-xl p-4 text-center">
+                                                <p className="text-2xl font-bold text-gray-800">
+                                                    {evaluationResult.obtained_marks}
+                                                </p>
+                                                <p className="text-sm text-gray-500">
+                                                    {evaluationResult.review_status === 'manual_review_required'
+                                                        ? 'Marks so far'
+                                                        : 'Marks obtained'}
+                                                </p>
+                                            </div>
+                                        )}
+                                        {getNumericValue(evaluationResult.max_marks) !== null && (
+                                            <div className="bg-gray-50 rounded-xl p-4 text-center">
+                                                <p className="text-2xl font-bold text-gray-800">
+                                                    {evaluationResult.max_marks}
+                                                </p>
+                                                <p className="text-sm text-gray-500">Maximum marks</p>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
+                                {Array.isArray(evaluationResult.responses?.answers) &&
+                                    evaluationResult.responses.answers.length > 0 && (
+                                        <div className="space-y-3">
+                                            <h3 className="font-bold text-gray-800">Answer evaluation</h3>
+                                            {evaluationResult.responses.answers.map((item, index) => (
+                                                <div key={`${index}-${item.question || 'answer'}`} className="rounded-xl border border-gray-200 p-4">
+                                                    <p className="font-semibold text-gray-800">
+                                                        {item.question || `Question ${index + 1}`}
+                                                    </p>
+                                                    {item.answer && (
+                                                        <p className="text-sm text-gray-600 mt-2 whitespace-pre-wrap">
+                                                            {item.answer}
+                                                        </p>
+                                                    )}
+                                                    <div className="flex flex-wrap gap-x-4 gap-y-1 mt-3 text-sm text-gray-600">
+                                                        {getNumericValue(item.marks_obtained) !== null && (
+                                                            <span>
+                                                                Marks: {item.marks_obtained}
+                                                                {getNumericValue(item.max_marks) !== null && ` / ${item.max_marks}`}
+                                                            </span>
+                                                        )}
+                                                        {item.review_status && (
+                                                            <span>{formatEvaluationStatus({
+                                                                status: evaluationResult.status,
+                                                                evaluation_status: evaluationResult.evaluation_status,
+                                                                review_status: item.review_status
+                                                            })}</span>
+                                                        )}
+                                                    </div>
+                                                    {item.evaluation_note && (
+                                                        <p className="text-xs text-gray-500 mt-2">{item.evaluation_note}</p>
+                                                    )}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                            </div>
+                        )}
+
+                        <button
+                            onClick={() => currentInterview?.interview_id && refreshEvaluation(currentInterview.interview_id)}
+                            disabled={evaluationLoading || !currentInterview?.interview_id}
+                            className="mb-6 bg-green-100 text-green-800 px-5 py-2 rounded-lg font-semibold hover:bg-green-200 disabled:opacity-50"
+                        >
+                            {evaluationLoading
+                                ? 'Loading...'
+                                : evaluationLoadError
+                                    ? 'Retry loading evaluation'
+                                    : 'Refresh evaluation'}
+                        </button>
 
                         {behaviorFlags.length > 0 && (
                             <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-4 mb-6 text-left max-w-sm mx-auto">

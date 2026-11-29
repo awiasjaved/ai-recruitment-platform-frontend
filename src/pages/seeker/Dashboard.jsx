@@ -5,6 +5,31 @@ import Navbar from '../../components/common/Navbar';
 import { useAuth } from '../../context/AuthContext';
 import { getAllJobs, getMyAssessments, getMyInterviews, getSeekerProfile } from '../../utils/api';
 
+const hasActualScore = (assessment) => (
+    assessment.status === 'completed' &&
+    assessment.score !== null &&
+    assessment.score !== undefined &&
+    assessment.score !== '' &&
+    Number.isFinite(Number(assessment.score))
+);
+
+const getNumericValue = (value) => (
+    value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
+        ? Number(value)
+        : null
+);
+
+const formatStatus = (status) => status
+    ? status.replace(/[_-]/g, ' ').replace(/\b\w/g, character => character.toUpperCase())
+    : 'Evaluation pending';
+
+const getInterviewEvaluationLabel = (interview) => {
+    if (interview.review_status === 'manual_review_required') return 'Manual review required';
+    if (interview.review_status === 'auto_graded') return 'Evaluated';
+    if (interview.status === 'pending' || interview.review_status === 'pending') return 'Evaluation pending';
+    return 'Results pending';
+};
+
 const SeekerDashboard = () => {
     const { user } = useAuth();
     const [jobs, setJobs] = useState([]);
@@ -44,6 +69,7 @@ const SeekerDashboard = () => {
     );
 
     const completedAssessments = assessments.filter(a => a.status === 'completed');
+    const scoredAssessments = completedAssessments.filter(hasActualScore);
     const completedInterviews = interviews.filter(i => i.status === 'completed');
     const pendingAssessments = assessments.filter(a => a.status !== 'completed');
     const pendingInterviews = interviews.filter(i => i.status !== 'completed');
@@ -113,11 +139,11 @@ const SeekerDashboard = () => {
                     </div>
                     <div className="bg-white rounded-xl p-5 shadow-sm border border-gray-100">
                         <div className="text-3xl font-bold text-orange-500">
-                            {completedAssessments.length > 0
-                                ? Math.round(completedAssessments.reduce((a, b) => a + b.score, 0) / completedAssessments.length)
-                                : 0}%
+                            {scoredAssessments.length > 0
+                                ? `${Math.round(scoredAssessments.reduce((total, assessment) => total + Number(assessment.score), 0) / scoredAssessments.length)}%`
+                                : '—'}
                         </div>
-                        <div className="text-gray-500 text-sm mt-1">Avg Score</div>
+                        <div className="text-gray-500 text-sm mt-1">Avg Assessment Score</div>
                     </div>
                 </div>
 
@@ -258,7 +284,7 @@ const SeekerDashboard = () => {
                                                 <p className="text-sm font-medium text-gray-700 capitalize">{a.skill_domain}</p>
                                                 <p className="text-xs text-gray-400">{new Date(a.taken_at).toLocaleDateString()}</p>
                                             </div>
-                                            {a.status === 'completed' ? (
+                                            {hasActualScore(a) ? (
                                                 <div className={`text-sm font-bold px-3 py-1 rounded-full ${
                                                     a.score >= 80 ? 'bg-green-100 text-green-700' :
                                                     a.score >= 60 ? 'bg-blue-100 text-blue-700' :
@@ -268,9 +294,15 @@ const SeekerDashboard = () => {
                                                     {a.score}%
                                                 </div>
                                             ) : (
-                                                <Link to="/seeker/assessment" className="text-xs font-semibold text-green-700 hover:underline">
-                                                    Complete Now →
-                                                </Link>
+                                                a.status === 'completed' ? (
+                                                    <span className="text-xs font-medium text-gray-600">
+                                                        Evaluation pending
+                                                    </span>
+                                                ) : (
+                                                    <Link to="/seeker/assessment" className="text-xs font-semibold text-green-700 hover:underline">
+                                                        {formatStatus(a.status)}
+                                                    </Link>
+                                                )
                                             )}
                                         </div>
                                     ))}
@@ -298,22 +330,40 @@ const SeekerDashboard = () => {
                             ) : (
                                 <div className="space-y-3">
                                     {interviews.slice(0, 3).map(i => (
-                                        <div key={i.id} className="flex items-center justify-between gap-3">
+                                        <div key={i.id} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                                             <div>
                                                 <p className="text-sm font-medium text-gray-700">
                                                     {i.job_title || 'General Interview'}
                                                 </p>
                                                 <p className="text-xs text-gray-400">{new Date(i.conducted_at).toLocaleDateString()}</p>
+                                                {i.obtained_marks !== null && i.obtained_marks !== undefined && (
+                                                    <p className="text-xs text-gray-500 mt-1">
+                                                        {i.review_status === 'manual_review_required' ? 'Marks so far: ' : 'Marks: '}
+                                                        {i.obtained_marks}
+                                                        {i.max_marks !== null && i.max_marks !== undefined && ` / ${i.max_marks}`}
+                                                    </p>
+                                                )}
                                             </div>
-                                            {i.status === 'completed' ? (
-                                                <span className="text-xs px-2 py-1 rounded-full font-medium bg-green-100 text-green-700">
-                                                    Done
-                                                </span>
-                                            ) : (
-                                                <Link to="/seeker/interview" className="text-xs font-semibold text-purple-700 hover:underline">
-                                                    Complete Now →
-                                                </Link>
-                                            )}
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                {i.review_status === 'auto_graded' && getNumericValue(i.score) !== null && (
+                                                    <span className="text-sm px-3 py-1 rounded-full font-bold bg-green-100 text-green-700">
+                                                        {i.score}%
+                                                    </span>
+                                                )}
+                                                {i.status === 'completed' ? (
+                                                    <span className={`text-xs px-2 py-1 rounded-full font-medium ${
+                                                        i.review_status === 'manual_review_required'
+                                                            ? 'bg-yellow-100 text-yellow-800'
+                                                            : 'bg-green-100 text-green-700'
+                                                    }`}>
+                                                        {getInterviewEvaluationLabel(i)}
+                                                    </span>
+                                                ) : (
+                                                    <Link to="/seeker/interview" className="text-xs font-semibold text-green-700 hover:underline">
+                                                        Complete Now →
+                                                    </Link>
+                                                )}
+                                            </div>
                                         </div>
                                     ))}
                                 </div>
